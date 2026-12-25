@@ -35,9 +35,34 @@ function goPage(key,d){pager[key].page+=d;rerender(key);}
 function setPageSize(key,v){pager[key].size=Number(v)||25;pager[key].page=1;rerender(key);}
 
 function populateEmployees(items){const el=$("manualEmployee"),selected=el.value;el.innerHTML=`<option value="">Ажилтан сонгох</option>`+items.map(x=>`<option value="${esc(x.no)}">${esc(x.label)}</option>`).join("");el.value=selected;}
-function render(){const f=$("sheetFilter").value,q=$("search").value.trim().toLowerCase();const rows=adminRows.filter(x=>(f==="all"||x.sheet===f)&&(!q||`${x.no} ${x.ovog} ${x.ner} ${x.job}`.toLowerCase().includes(q)));$("tableBox").innerHTML=`<table><thead><tr><th>Төрөл</th><th>№</th><th>Нэр</th><th>Албан тушаал</th><th>Огноо</th><th>Утга</th><th>Үйлдэл</th></tr></thead><tbody>${pageRows("entries",rows).map(x=>`<tr><td><span class="badge blue">${esc(x.sheet)}</span></td><td>${esc(x.no)}</td><td>${esc(x.ovog)} ${esc(x.ner)}</td><td>${esc(x.job)}</td><td>${esc(x.date)}</td><td><b>${esc(x.value)}</b></td><td>${x.pending?`<button class="btn btn-primary" onclick="pendingAction('${esc(x.sheet)}',${x.row},${x.col},'approve')">Зөвшөөрөх</button> <button class="btn btn-soft" onclick="pendingAction('${esc(x.sheet)}',${x.row},${x.col},'reject')">Татгалзах</button> `:``}<button class="btn btn-danger" onclick="removeEntry('${esc(x.sheet)}',${x.row},${x.col})">Устгах</button></td></tr>`).join("")||'<tr><td colspan="7">Мэдээлэл олдсонгүй</td></tr>'}</tbody></table>`+pagerHtml("entries",rows.length);}
+function render(){const f=$("sheetFilter").value,q=$("search").value.trim().toLowerCase();const rows=adminRows.filter(x=>(f==="all"||x.sheet===f)&&(!q||`${x.no} ${x.ovog} ${x.ner} ${x.job}`.toLowerCase().includes(q)));$("tableBox").innerHTML=bulkBar(rows)+`<table><thead><tr><th>Төрөл</th><th>№</th><th>Нэр</th><th>Албан тушаал</th><th>Огноо</th><th>Утга</th><th>Үйлдэл</th></tr></thead><tbody>${pageRows("entries",rows).map(x=>`<tr><td>${x.pending?pickBox(x):""}<span class="badge blue">${esc(x.sheet)}</span></td><td>${esc(x.no)}</td><td>${esc(x.ovog)} ${esc(x.ner)}</td><td>${esc(x.job)}</td><td>${esc(x.date)}</td><td><b>${esc(x.value)}</b></td><td>${x.pending?`<button class="btn btn-primary" onclick="pendingAction('${esc(x.sheet)}',${x.row},${x.col},'approve')">Зөвшөөрөх</button> <button class="btn btn-soft" onclick="pendingAction('${esc(x.sheet)}',${x.row},${x.col},'reject')">Татгалзах</button> `:``}<button class="btn btn-danger" onclick="removeEntry('${esc(x.sheet)}',${x.row},${x.col})">Устгах</button></td></tr>`).join("")||'<tr><td colspan="7">Мэдээлэл олдсонгүй</td></tr>'}</tbody></table>`+pagerHtml("entries",rows.length);}
 async function pendingAction(sheet,row,col,action){const r=await Api.call("adminAction",{password:adminPassword,sheet,row,col,action});if(!r.success){alert(r.message);return;}load();}
 async function removeEntry(sheet,row,col){if(!confirm("Энэ бүртгэлийг устгах уу?"))return;const r=await Api.call("adminRemove",{password:adminPassword,sheet,row,col});if(!r.success){alert(r.message);return;}load();}
+// ---------- Pending бүртгэлийг олноор нь сонгож зөвшөөрөх / татгалзах ----------
+const picked=new Set();let pickedFor=null,bulkBusy=false;
+const pickKey=x=>x.sheet+"|"+x.row+"|"+x.col;
+function pickBox(x){const k=pickKey(x);return `<input type="checkbox" class="pick" ${picked.has(k)?"checked":""} ${bulkBusy?"disabled":""} onchange="togglePick('${esc(k)}',this.checked)" style="width:18px;height:18px;vertical-align:middle;margin-right:8px">`;}
+function visiblePending(){const f=$("sheetFilter").value,q=$("search").value.trim().toLowerCase();return adminRows.filter(x=>x.pending&&(f==="all"||x.sheet===f)&&(!q||`${x.no} ${x.ovog} ${x.ner} ${x.job}`.toLowerCase().includes(q)));}
+function bulkBar(rows){
+  if(pickedFor!==adminRows){picked.clear();pickedFor=adminRows;}
+  const all=rows.filter(x=>x.pending);if(!all.length)return"";
+  const n=all.filter(x=>picked.has(pickKey(x))).length,off=bulkBusy?"disabled":"",none=bulkBusy||!n?"disabled":"";
+  return `<div class="bulk-bar" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 0"><b>Pending: ${all.length}</b><span class="muted">сонгосон: ${n}</span><button class="btn btn-soft" ${off} onclick="pickAll()">Бүгдийг сонгох</button><button class="btn btn-soft" ${none} onclick="pickNone()">Сонголт болих</button><button class="btn btn-primary" ${none} onclick="bulkAction('approve')">Сонгосныг зөвшөөрөх (${n})</button><button class="btn btn-soft" ${none} onclick="bulkAction('reject')">Сонгосныг татгалзах</button>${bulkBusy?'<span class="muted">Хадгалж байна, түр хүлээнэ үү...</span>':""}</div>`;
+}
+function togglePick(k,on){if(on)picked.add(k);else picked.delete(k);render();}
+function pickAll(){visiblePending().forEach(x=>picked.add(pickKey(x)));render();}
+function pickNone(){picked.clear();render();}
+async function bulkAction(action){
+  const items=visiblePending().filter(x=>picked.has(pickKey(x))).map(x=>({sheet:x.sheet,row:x.row,col:x.col,no:String(x.no),date:String(x.date)}));
+  if(bulkBusy||!items.length)return;
+  if(!confirm(`${items.length} бүртгэлийг ${action==="approve"?"зөвшөөрөх":"татгалзах"} уу?`))return;
+  bulkBusy=true;render();let done=0,skipped=0,error="";
+  try{for(let i=0;i<items.length;i+=40){const r=await Api.call("adminBulkAction",{password:adminPassword,action,items:items.slice(i,i+40)});if(!r.success)throw new Error(r.message);done+=r.done;skipped+=r.skipped;}}
+  catch(e){error=e.message;}
+  bulkBusy=false;picked.clear();
+  alert(`${done} бүртгэлийг ${action==="approve"?"зөвшөөрлөө":"татгалзлаа"}.`+(skipped?` ${skipped} нь өөрчлөгдсөн тул алгаслаа.`:"")+(error?`\nАлдаа: ${error}`:""));
+  load();
+}
 // ---------- Нийт дүнгийн зөвшөөрөл ----------
 let approvalRows=[];
 async function loadApprovals(){$("approvalBox").innerHTML='<div class="notice info">Уншиж байна...</div>';try{const r=await Api.call("adminTotals",{password:adminPassword,periodOffset:Number($("adminPeriod").value||0)});if(!r.success)throw new Error(r.message);approvalRows=r.rows||[];renderApprovals();}catch(e){approvalRows=[];$("approvalAlert").innerHTML="";$("approvalBox").innerHTML=`<div class="notice error">${esc(e.message)}</div>`;}}
