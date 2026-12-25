@@ -24,6 +24,7 @@ function handleApi_(e){
       case "adminAvatars":requireAdmin_(p.password);result=adminAvatars();break;
       case "adminRemove":requireAdmin_(p.password);result=adminRemove(p);break;
       case "adminAction":requireAdmin_(p.password);result=adminAction(p);break;
+      case "adminBulkAction":requireAdmin_(p.password);result=adminBulkAction(p);break;
       case "adminAdd":requireAdmin_(p.password);result=adminAddFood(p);break;
       case "adminTotals":requireAdmin_(p.password);result=adminListTotals(p);break;
       case "adminTotalStatus":requireAdmin_(p.password);result=adminSetTotalStatus(p);break;
@@ -142,6 +143,26 @@ writeLog_("ADMIN_MANUAL_ADD",{no:emp.no,ovog:emp.ovog,ner:emp.ner},sheetName+" �
 
 function adminRemove(p){const allowed=[FIT_SHEET,SERVICE_SHEET,HOOL_SHEET,BREAKFAST_SHEET];if(!allowed.includes(String(p.sheet)))return{success:false,message:"Sheet буруу байна"};const sh=getSpreadsheet_().getSheetByName(p.sheet);if(!sh)return{success:false,message:"Sheet олдсонгүй"};const row=Number(p.row),col=Number(p.col);if(row<2||col<5||row>sh.getLastRow()||col>sh.getLastColumn())return{success:false,message:"Мөр/багана буруу байна"};const old=sh.getRange(row,col).getDisplayValue();sh.getRange(row,col).clearContent();updateRowTotal(sh,row);updateTotalRow(sh);if(p.sheet===BREAKFAST_SHEET)recalculateBreakfastPrices_();createTotalSheet();createGraphicSheet();writeLog_("ADMIN_REMOVE",{no:sh.getRange(row,1).getDisplayValue(),ner:"Admin"},p.sheet+" • "+old,p.sheet,row,col);return{success:true,message:"Устгалаа"};}
 
+// Олон Pending бүртгэлийг нэг дор зөвшөөрөх/татгалзах. Мөр/багана шилжсэн байж болзошгүй тул № ба огноог тулгана.
+function adminBulkAction(p){
+  const action=String(p.action||"");if(action!=="approve"&&action!=="reject")return{success:false,message:"Үйлдэл буруу"};
+  const items=(Array.isArray(p.items)?p.items:[]).slice(0,100),allowed=[FIT_SHEET,HOOL_SHEET],lock=LockService.getScriptLock();
+  if(!lock.tryLock(30000))return{success:false,message:"Сервер ачаалалтай байна, дахин оролдоно уу"};
+  try{
+    const ss=getSpreadsheet_(),touched={};let done=0,skipped=0;
+    items.forEach(it=>{const name=String(it.sheet),sh=allowed.indexOf(name)>=0?ss.getSheetByName(name):null,row=Number(it.row),col=Number(it.col);
+      if(!sh||!(row>=2)||!(col>=5)||row>sh.getLastRow()||col>sh.getLastColumn()){skipped++;return;}
+      const current=String(sh.getRange(row,col).getDisplayValue()).trim(),no=String(sh.getRange(row,1).getDisplayValue()).trim(),date=String(sh.getRange(1,col).getDisplayValue()).trim();
+      if(current.indexOf("Pending")!==0||no!==String(it.no).trim()||date!==String(it.date).trim()){skipped++;return;}
+      sh.getRange(row,col).setValue(action==="approve"?pendingCount_(current):"Rejected");
+      if(!touched[name])touched[name]={};touched[name][row]=true;done++;
+      writeLog_(action==="approve"?"ADMIN_APPROVED":"ADMIN_REJECTED",{no:no,ner:"Admin"},name+" • "+date+" • Тоо: "+pendingCount_(current),name,row,col);
+    });
+    Object.keys(touched).forEach(name=>{const sh=ss.getSheetByName(name);Object.keys(touched[name]).forEach(r=>updateRowTotal(sh,Number(r)));updateTotalRow(sh);});
+    if(done)PropertiesService.getScriptProperties().setProperty("REPORTS_DIRTY","1"); // Total/Graphic 5 минутын дотор нэг удаа шинэчлэгдэнэ
+    return{success:true,done:done,skipped:skipped};
+  }finally{lock.releaseLock();}
+}
 function adminAction(p){const allowed=[FIT_SHEET,HOOL_SHEET];if(!allowed.includes(String(p.sheet)))return{success:false,message:"Зөвхөн FitFood/Хоол Pending зөвшөөрнө"};const sh=getSpreadsheet_().getSheetByName(p.sheet),row=Number(p.row),col=Number(p.col),current=sh?String(sh.getRange(row,col).getDisplayValue()).trim():"";if(!sh||current.indexOf("Pending")!==0)return{success:false,message:"Pending бүртгэл олдсонгүй"};const value=p.action==="approve"?pendingCount_(current):p.action==="reject"?"Rejected":null;if(value===null)return{success:false,message:"Үйлдэл буруу"};sh.getRange(row,col).setValue(value);updateRowTotal(sh,row);updateTotalRow(sh);createTotalSheet();createGraphicSheet();writeLog_(p.action==="approve"?"ADMIN_APPROVED":"ADMIN_REJECTED",{no:sh.getRange(row,1).getDisplayValue(),ner:"Admin"},p.sheet+" • Тоо: "+pendingCount_(current),p.sheet,row,col);return{success:true,message:p.action==="approve"?"Зөвшөөрлөө":"Татгалзлаа"};}
 
 function pendingCount_(value){const m=String(value||"").match(/^Pending(?::(\d+))?$/);return m?Math.max(1,Number(m[1])||1):0;}
@@ -165,7 +186,8 @@ function isDateInPeriod_(value,p){
 function writeLog_(action,user,detail,sheet,row,col){const ss=getSpreadsheet_();setupLogSheet_(ss);ss.getSheetByName(LOG_SHEET).appendRow([new Date(),action,String(user.no||""),[user.ovog,user.ner].filter(Boolean).join(" "),String(detail||""),sheet||"",row||"",col||""]);}
 function getRecentLogs_(limit){const sh=getSpreadsheet_().getSheetByName(LOG_SHEET);if(!sh||sh.getLastRow()<2)return[];const start=Math.max(2,sh.getLastRow()-limit+1),v=sh.getRange(start,1,sh.getLastRow()-start+1,8).getDisplayValues();return v.reverse().map(x=>({time:x[0],action:x[1],user:x[3]||x[2],detail:x[4]}));}
 
-function ensureDateColumn(sh,date){const h=sh.getRange(1,1,1,sh.getLastColumn()).getDisplayValues()[0],target=String(date);for(let i=0;i<h.length;i++)if(String(h[i])===target)return i+1;let total=h.indexOf("Нийт")+1;if(!total){total=sh.getLastColumn()+1;sh.getRange(1,total).setValue("Нийт");}sh.insertColumnBefore(total);sh.getRange(1,total).setNumberFormat("@").setValue(target);return total;}
+function ensureDateColumn(sh,date){const h=sh.getRange(1,1,1,sh.getLastColumn()).getDisplayValues()[0],target=String(date);for(let i=0;i<h.length;i++)if(String(h[i])===target)return i+1;let total=h.indexOf("Нийт")+1;if(!total){total=sh.getLastColumn()+1;sh.getRange(1,total).setValue("Нийт");}let pos=total;if(/^\d{4}-\d{2}-\d{2}$/.test(target)){for(let i=4;i<total-1;i++){const hv=String(h[i]);if(/^\d{4}-\d{2}-\d{2}$/.test(hv)&&hv>target){pos=i+1;break;}}} // огнооны дарааллаар оруулна (ирээдүйн огноо урьдчилж нээгдсэн ч өнөөдрийн багана зөв байрлана)
+sh.insertColumnBefore(pos);sh.getRange(1,pos).setNumberFormat("@").setValue(target);if(isDateInCurrentPeriod_(target))sh.showColumns(pos);return pos;}
 function normalizeDate(v){if(v instanceof Date)return(v.getMonth()+1)+"/"+v.getDate();const t=String(v||"").trim();if(/^\d{4}-\d{1,2}-\d{1,2}$/.test(t)){const p=t.split("-");return Number(p[1])+"/"+Number(p[2]);}if(t.includes("/")){const p=t.split("/");return Number(p[p.length-2])+"/"+Number(p[p.length-1]);}return t;}
 function findEmployeeRow(sh,no,totalRow){if(totalRow<=2)return null;const v=sh.getRange(2,1,totalRow-2,1).getDisplayValues();for(let i=0;i<v.length;i++)if(String(v[i][0]).trim()===String(no).trim())return i+2;return null;}
 function findTotalRow(sh){if(sh.getLastRow()<1)return null;const v=sh.getRange(1,1,sh.getLastRow(),1).getDisplayValues();for(let i=0;i<v.length;i++)if(String(v[i][0]).trim()==="Нийт")return i+1;return null;}
