@@ -6,7 +6,7 @@ function createGraphicSheet(){
   const configs=[{sheet:FIT_SHEET,key:"FitFood",price:15000},{sheet:SERVICE_SHEET,key:"ServiceFood",service:true},{sheet:HOOL_SHEET,key:"Hool",price:15000},{sheet:BREAKFAST_SHEET,key:"OglooniiTsai",price:12000}];
   configs.forEach(cfg=>{const src=ss.getSheetByName(cfg.sheet);if(!src)return;const data=src.getDataRange().getValues();if(data.length<2)return;const totalCol=data[0].indexOf("Нийт");if(totalCol<0)return;
     for(let c=4;c<totalCol;c++){if(!isDateInCurrentPeriod_(data[0][c]))continue;const dateKey=graphicDateKey_(data[0][c],period);if(!daily[dateKey])daily[dateKey]={FitFood:0,ServiceFood:0,Hool:0,OglooniiTsai:0};
-      for(let r=1;r<data.length;r++){if(String(data[r][0]).trim()==="Нийт")continue;const n=Number(data[r][c]);if(!Number.isFinite(n)||n<=0)continue;if(cfg.service){summary[cfg.key].count+=1;summary[cfg.key].money+=n;daily[dateKey][cfg.key]+=1;}else{summary[cfg.key].count+=n;summary[cfg.key].money+=n*cfg.price;daily[dateKey][cfg.key]+=n;}}
+      for(let r=1;r<data.length;r++){if(String(data[r][0]).trim().indexOf("Нийт")===0)continue;const n=Number(data[r][c]);if(!Number.isFinite(n)||n<=0)continue;if(cfg.service){summary[cfg.key].count+=1;summary[cfg.key].money+=n;daily[dateKey][cfg.key]+=1;}else{summary[cfg.key].count+=n;summary[cfg.key].money+=n*cfg.price;daily[dateKey][cfg.key]+=n;}}
     }
   });
   const totalCount=summary.FitFood.count+summary.ServiceFood.count+summary.Hool.count+summary.OglooniiTsai.count,totalFood=summary.FitFood.count+summary.Hool.count+summary.OglooniiTsai.count,totalMoney=Object.keys(summary).reduce((s,k)=>s+summary[k].money,0);
