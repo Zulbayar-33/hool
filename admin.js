@@ -19,7 +19,7 @@ async function load(){
     $("totalMoneyStat").textContent=Number(r.stats.totalMoney||0).toLocaleString()+"₮";
     $("pendingStat").textContent=r.stats.pending;
     $("periodLabel").textContent="Тооцооны хугацаа: "+r.stats.period;
-    render();loadApprovals();
+    render();loadApprovals();loadEmployees();
     $("logs").innerHTML=(r.logs||[]).map(x=>`<div class="log"><strong>${esc(x.action)}</strong><p>${esc(x.user)} • ${esc(x.detail)}</p><small class="muted">${esc(x.time)}</small></div>`).join("")||'<p class="muted">Лог байхгүй</p>';
   }catch(e){
     sessionStorage.removeItem("akumaAdmin");$("dashboard").classList.add("hidden");$("adminLogin").classList.remove("hidden");$("loginMsg").innerHTML=`<div class="notice error">${esc(e.message)}</div>`;
@@ -27,10 +27,10 @@ async function load(){
 }
 
 // ---------- Хуудаслалт: урт хүснэгтийг 25/50/100 мөрөөр хуваана ----------
-const pager={entries:{page:1,size:25},approvals:{page:1,size:25}};
+const pager={entries:{page:1,size:25},approvals:{page:1,size:25},employees:{page:1,size:25}};
 function pageRows(key,rows){const p=pager[key],pages=Math.max(1,Math.ceil(rows.length/p.size));if(p.page>pages)p.page=pages;return rows.slice((p.page-1)*p.size,p.page*p.size);}
 function pagerHtml(key,total){const p=pager[key],pages=Math.max(1,Math.ceil(total/p.size)),from=total?(p.page-1)*p.size+1:0,to=Math.min(total,p.page*p.size);return `<div class="pager"><span class="muted">${from}–${to} / нийт ${total}</span><select class="input pager-size" onchange="setPageSize('${key}',this.value)">${[25,50,100].map(n=>`<option value="${n}"${n===p.size?" selected":""}>${n} мөр</option>`).join("")}</select><button class="btn btn-soft" ${p.page<=1?"disabled":""} onclick="goPage('${key}',-1)">‹ Өмнөх</button><span class="pager-num">${p.page} / ${pages}</span><button class="btn btn-soft" ${p.page>=pages?"disabled":""} onclick="goPage('${key}',1)">Дараах ›</button></div>`;}
-function rerender(key){(key==="approvals"?renderApprovals:render)();}
+function rerender(key){(key==="approvals"?renderApprovals:key==="employees"?renderEmployees:render)();}
 function goPage(key,d){pager[key].page+=d;rerender(key);}
 function setPageSize(key,v){pager[key].size=Number(v)||25;pager[key].page=1;rerender(key);}
 
@@ -102,3 +102,34 @@ function decorateAvatars(boxId,noIdx,nameIdx){document.querySelectorAll("#"+boxI
 function loadAvatars(){if(avLoaded||!adminPassword)return;avLoaded=true;Api.call("adminAvatars",{password:adminPassword}).then(r=>{if(r&&r.success){avatars=r.avatars||{};render();if(approvalRows.length)renderApprovals();}else avLoaded=false;}).catch(()=>{avLoaded=false;});}
 const _renderPlain=render;render=function(){_renderPlain();decorateAvatars("tableBox",1,2);loadAvatars();};
 const _renderApprovalsPlain=renderApprovals;renderApprovals=function(){_renderApprovalsPlain();decorateAvatars("approvalBox",0,1);};
+// ---------- Ажилтан нэмэх / засах / устгах ----------
+let empRows=[],empEditing=null;
+async function loadEmployees(){try{const r=await Api.call("adminEmployees",{password:adminPassword});if(!r.success)throw new Error(r.message);empRows=r.rows||[];renderEmployees();}catch(e){empRows=[];$("empBox").innerHTML=`<div class="notice error">${esc(e.message)}</div>`;}}
+function renderEmployees(){
+  const q=$("empSearch").value.trim().toLowerCase();
+  const rows=empRows.filter(x=>!q||`${x.no} ${x.code} ${x.ovog} ${x.ner} ${x.job}`.toLowerCase().includes(q));
+  $("empBox").innerHTML=`<table><thead><tr><th>№</th><th>Код</th><th>Нэр</th><th>Албан тушаал</th><th>Үйлдэл</th></tr></thead><tbody>${pageRows("employees",rows).map(x=>`<tr><td>${esc(x.no)}</td><td>${esc(x.code)}</td><td>${esc(x.ovog)} ${esc(x.ner)}</td><td>${esc(x.job)}</td><td><div class="approval-actions"><button class="btn btn-soft" onclick="editEmployee(${x.row})">Засах</button>${x.locked?"":`<button class="btn btn-danger" onclick="deleteEmployee(${x.row})">Устгах</button>`}</div></td></tr>`).join("")||'<tr><td colspan="5">Мэдээлэл олдсонгүй</td></tr>'}</tbody></table>`+pagerHtml("employees",rows.length);
+}
+function empForm(x){
+  empEditing=x||null;
+  $("empCode").value=x?x.code:"";$("empOvog").value=x?x.ovog:"";$("empNer").value=x?x.ner:"";$("empJob").value=x?x.job:"";$("empPassword").value="";
+  $("empPassword").placeholder=x?"Хоосон бол хэвээр":"";$("empCode").disabled=!!(x&&x.locked);
+  $("empSaveBtn").textContent=x?"Хадгалах":"Ажилтан нэмэх";$("empCancelBtn").classList.toggle("hidden",!x);
+}
+function editEmployee(row){const x=empRows.find(r=>r.row===row);if(!x)return;$("empMsg").innerHTML="";empForm(x);$("empCode").scrollIntoView({behavior:"smooth",block:"center"});}
+async function saveEmployee(){
+  const btn=$("empSaveBtn");btn.disabled=true;$("empMsg").innerHTML="";
+  const x=empEditing,data={password:adminPassword,code:$("empCode").value.trim(),newPassword:$("empPassword").value.trim(),ovog:$("empOvog").value.trim(),ner:$("empNer").value.trim(),job:$("empJob").value.trim()};
+  if(x){data.row=x.row;data.origCode=x.code;data.origNo=x.no;}
+  try{const r=await Api.call("adminSaveEmployee",data);if(!r.success)throw new Error(r.message);empForm(null);$("empMsg").innerHTML=`<div class="notice ok">${esc(r.message)}</div>`;await load();}
+  catch(e){$("empMsg").innerHTML=`<div class="notice error">${esc(e.message)}</div>`;}
+  finally{btn.disabled=false;}
+}
+async function deleteEmployee(row){
+  const x=empRows.find(r=>r.row===row);if(!x)return;
+  if(!confirm(`${x.ovog} ${x.ner} (код ${x.code})-г ажилтны жагсаалтаас устгах уу?\nХоолны түүх хэвээр үлдэнэ.`))return;
+  $("empMsg").innerHTML="";
+  try{const r=await Api.call("adminDeleteEmployee",{password:adminPassword,row:x.row,origCode:x.code,origNo:x.no});if(!r.success)throw new Error(r.message);empForm(null);$("empMsg").innerHTML=`<div class="notice ok">${esc(r.message)}</div>`;await load();}
+  catch(e){$("empMsg").innerHTML=`<div class="notice error">${esc(e.message)}</div>`;}
+}
+$("empSaveBtn").onclick=saveEmployee;$("empCancelBtn").onclick=()=>{empForm(null);$("empMsg").innerHTML="";};$("empSearch").oninput=()=>{pager.employees.page=1;renderEmployees();};
