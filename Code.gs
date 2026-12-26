@@ -25,6 +25,9 @@ function handleApi_(e){
       case "adminRemove":requireAdmin_(p.password);result=adminRemove(p);break;
       case "adminAction":requireAdmin_(p.password);result=adminAction(p);break;
       case "adminBulkAction":requireAdmin_(p.password);result=adminBulkAction(p);break;
+      case "adminEmployees":requireAdmin_(p.password);result=adminEmployees();break;
+      case "adminSaveEmployee":requireAdmin_(p.password);result=adminSaveEmployee(p);break;
+      case "adminDeleteEmployee":requireAdmin_(p.password);result=adminDeleteEmployee(p);break;
       case "adminAdd":requireAdmin_(p.password);result=adminAddFood(p);break;
       case "adminTotals":requireAdmin_(p.password);result=adminListTotals(p);break;
       case "adminTotalStatus":requireAdmin_(p.password);result=adminSetTotalStatus(p);break;
@@ -248,3 +251,49 @@ function changeAvatar(p){
 
 // Admin: ажилтан бүрийн профайл зураг (дугаараар)
 function adminAvatars(){const sh=getSpreadsheet_().getSheetByName(EMP_SHEET),d=sh?sh.getDataRange().getDisplayValues():[],m={};for(let i=1;i<d.length;i++)if(d[i][6])m[String(d[i][0])]=d[i][6];return{success:true,avatars:m};}
+
+// ---------- Admin: ажилтан нэмэх / засах / устгах ----------
+const REMOVED_SHEET="Employees_Removed";
+// Санхүү / temka тусдаа тооцдог кодууд: код солих, устгах боломжгүй
+function protectedCodes_(){return FINANCE_PEOPLE.concat(TEMKA_PEOPLE).map(String);}
+function employeeData_(sh){const n=sh.getLastRow()-1;return n>0?sh.getRange(2,1,n,6).getDisplayValues():[];}
+function adminEmployees(){const sh=getSpreadsheet_().getSheetByName(EMP_SHEET),prot=protectedCodes_();return{success:true,rows:employeeData_(sh).map((r,i)=>({row:i+2,no:r[0].trim(),code:r[1].trim(),ovog:r[3],ner:r[4],job:r[5],locked:prot.indexOf(r[1].trim())>=0})).filter(x=>x.no||x.code||x.ner)};}
+// Шинэ №: хуучин хоолны түүхтэй холилдохгүйн тулд ашиглагдсан дугаарыг давтахгүй
+function nextEmployeeNo_(ss){const used={};let max=0;employeeData_(ss.getSheetByName(EMP_SHEET)).forEach(r=>{const x=Number(r[0]);used[r[0].trim()]=1;if(x>max)max=x;});
+  const rem=ss.getSheetByName(REMOVED_SHEET);if(rem&&rem.getLastRow()>1)rem.getRange(2,2,rem.getLastRow()-1,1).getDisplayValues().forEach(r=>used[r[0].trim()]=1);
+  [FIT_SHEET,SERVICE_SHEET,HOOL_SHEET,BREAKFAST_SHEET].forEach(name=>{const sh=ss.getSheetByName(name);if(sh&&sh.getLastRow()>1)sh.getRange(2,1,sh.getLastRow()-1,1).getDisplayValues().forEach(r=>used[r[0].trim()]=1);});
+  let no=max+1;while(used[String(no)])no++;return no;}
+function findEmployeeForAdmin_(data,p){const row=Number(p.row),cur=data[row-2];if(!cur||cur[1].trim()!==String(p.origCode||"")||cur[0].trim()!==String(p.origNo||""))return null;return{row:row,no:cur[0].trim(),code:cur[1].trim(),ovog:cur[3],ner:cur[4],job:cur[5]};}
+function adminSaveEmployee(p){const lock=LockService.getScriptLock();if(!lock.tryLock(30000))return{success:false,message:"Сервер завгүй байна, дахин оролдоно уу"};
+  try{const clean=x=>String(x==null?"":x).trim().slice(0,80),code=clean(p.code),ovog=clean(p.ovog),ner=clean(p.ner),job=clean(p.job),pw=String(p.newPassword||"").trim(),editing=Number(p.row)>=2,prot=protectedCodes_();
+    if(!ner)return{success:false,message:"Нэр оруулна уу"};
+    if(!/^[0-9A-Za-z_-]{1,20}$/.test(code))return{success:false,message:"Код зөвхөн тоо, латин үсэг байна"};
+    if([ovog,ner,job,pw].some(x=>/^[=+]/.test(x)))return{success:false,message:"Утга = эсвэл + тэмдгээр эхэлж болохгүй"};
+    if(pw&&(pw.length<4||pw.length>40))return{success:false,message:"Нууц үг 4–40 тэмдэгт байна"};
+    const ss=getSpreadsheet_(),sh=ss.getSheetByName(EMP_SHEET),data=employeeData_(sh);
+    if(data.some((r,i)=>r[1].trim()===code&&i+2!==Number(p.row)))return{success:false,message:code+" кодтой ажилтан бүртгэлтэй байна"};
+    if(editing){const cur=findEmployeeForAdmin_(data,p);if(!cur)return{success:false,message:"Жагсаалт өөрчлөгдсөн байна. Дахин ачаална уу"};
+      if(cur.code!==code&&(prot.indexOf(cur.code)>=0||prot.indexOf(code)>=0))return{success:false,message:"Санхүү/temka-гийн кодыг солих боломжгүй"};
+      sh.getRange(cur.row,2).setNumberFormat("@").setValue(code);sh.getRange(cur.row,4,1,3).setNumberFormat("@").setValues([[ovog,ner,job]]);
+      if(pw)sh.getRange(cur.row,3).setNumberFormat("@").setValue(pw);
+      if(cur.no&&(cur.ovog!==ovog||cur.ner!==ner||cur.job!==job))[FIT_SHEET,SERVICE_SHEET,HOOL_SHEET,BREAKFAST_SHEET].forEach(name=>{const f=ss.getSheetByName(name);if(!f||f.getLastRow()<2)return;f.getRange(2,1,f.getLastRow()-1,1).getDisplayValues().forEach((r,i)=>{if(r[0].trim()===cur.no)f.getRange(i+2,2,1,3).setValues([[ovog,ner,job]]);});});
+      PropertiesService.getScriptProperties().setProperty("REPORTS_DIRTY","1");
+      writeLog_("ADMIN_EMP_EDIT",{no:cur.no,ovog:ovog,ner:ner},"Код: "+code+(pw?" • нууц үг шинэчилсэн":""),EMP_SHEET,cur.row);return{success:true,message:ovog+" "+ner+" — хадгаллаа"};}
+    if(!pw)return{success:false,message:"Нууц үг оруулна уу"};
+    if(prot.indexOf(code)>=0)return{success:false,message:"Энэ кодыг ашиглах боломжгүй"};
+    const no=nextEmployeeNo_(ss),row=sh.getLastRow()+1;
+    if(row>sh.getMaxRows())sh.insertRowAfter(sh.getMaxRows());
+    sh.getRange(row,2,1,5).setNumberFormat("@");sh.getRange(row,1,1,6).setValues([[no,code,pw,ovog,ner,job]]);
+    writeLog_("ADMIN_EMP_ADD",{no:no,ovog:ovog,ner:ner},"Код: "+code,EMP_SHEET,row);return{success:true,message:ovog+" "+ner+" нэмэгдлээ (№"+no+")"};
+  }catch(err){return{success:false,message:err.message};}finally{lock.releaseLock();}}
+function adminDeleteEmployee(p){const lock=LockService.getScriptLock();if(!lock.tryLock(30000))return{success:false,message:"Сервер завгүй байна, дахин оролдоно уу"};
+  try{const ss=getSpreadsheet_(),sh=ss.getSheetByName(EMP_SHEET),cur=findEmployeeForAdmin_(employeeData_(sh),p);
+    if(!cur)return{success:false,message:"Жагсаалт өөрчлөгдсөн байна. Дахин ачаална уу"};
+    if(protectedCodes_().indexOf(cur.code)>=0)return{success:false,message:"Санхүү/temka-гийн ажилтныг устгах боломжгүй"};
+    let rem=ss.getSheetByName(REMOVED_SHEET);if(!rem)rem=ss.insertSheet(REMOVED_SHEET,ss.getNumSheets());
+    if(rem.getLastRow()===0){const h=["Устгасан огноо","№","Код","Нууц үг","Овог","Нэр","Албан тушаал","Зураг"];rem.getRange(1,1,1,h.length).setValues([h]);styleHeader_(rem,h.length);}
+    const vals=sh.getRange(cur.row,1,1,7).getDisplayValues()[0],r=rem.getLastRow()+1;
+    rem.getRange(r,2,1,7).setNumberFormat("@").setValues([vals]);rem.getRange(r,1).setValue(new Date());
+    sh.deleteRow(cur.row);
+    writeLog_("ADMIN_EMP_REMOVE",{no:cur.no,ovog:cur.ovog,ner:cur.ner},"Код: "+cur.code+" • "+REMOVED_SHEET+" руу зөөв");return{success:true,message:cur.ovog+" "+cur.ner+" — устгалаа"};
+  }catch(err){return{success:false,message:err.message};}finally{lock.releaseLock();}}
